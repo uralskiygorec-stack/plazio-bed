@@ -1856,6 +1856,43 @@ body.studio-mode #placement-message.kui-notice.placement-drag-message[data-place
 #pdf-assembly-guide ol{display:grid;gap:12px;margin:12px 0;padding-inline-start:24px;}
 #pdf-assembly-guide li p{margin:5px 0 0;}
 #pdf-door-buttons{display:grid;gap:8px;margin-block:8px;}
+
+/* December guide uses the same scene, native controls and inspector column. */
+#guide-nav{justify-self:start;max-width:100%;min-width:0;}
+#guide-list[hidden],#guide-rail[hidden],#guide-tools[hidden],
+[data-guide="parts"] .inspection-layout,[data-guide="hardware"] .inspection-layout,
+[data-guide]:not([data-guide="model"]) #review-menu,
+[data-guide="assembly"] :is(#side-info,#compact-controls,#motion-controls,#pdf-model-context,.bed-controls,#scene-fit-action,#scene-extra-action){display:none;}
+#guide-list,#guide-tools,#guide-rail,.guide-piece,.guide-rows{display:grid;grid-template-columns:minmax(0,1fr);gap:10px;min-width:0;}
+#guide-tools{padding:12px;border-bottom:1px solid var(--kui-color-border-default);}
+#guide-rail progress{width:100%;height:6px;accent-color:var(--kui-color-action);}
+#guide-rail :is(h2,p,details),#guide-list :is(h2,p){margin:0;}
+#guide-rail summary{cursor:pointer;line-height:1.55;}
+#guide-rail details{overflow-wrap:anywhere;}
+#guide-rail details[open]>*+*{margin-top:8px;}
+#guide-rail .guide-warn{padding:10px;background:#fff3dc;color:#734414;border-radius:6px;}
+.guide-piece{gap:4px;}
+.guide-actions,.guide-intro{display:flex;align-items:center;gap:8px;flex-wrap:wrap;min-width:0;}
+.guide-intro{justify-content:space-between;}
+.guide-intro>*{max-width:100%;min-width:0;}
+.guide-intro>:last-child{width:min(310px,100%);}
+#guide-list{padding-block:12px;}
+.guide-rows{gap:0;}
+.guide-row{display:grid;grid-template-columns:minmax(0,1.3fr) minmax(0,1fr) 175px;gap:14px;align-items:center;padding:14px 6px;border-bottom:1px solid var(--kui-color-border-default);overflow-wrap:anywhere;}
+.guide-row[hidden]{display:none;}
+.guide-row small{display:block;margin-top:4px;}
+.guide-row .guide-actions{justify-content:flex-end;}
+.guide-row .guide-actions>*{max-width:100%;min-width:0;}
+.guide-slide:not([hidden]){display:grid;grid-template-columns:auto minmax(0,1fr) 48px;align-items:center;gap:12px;font-size:13px;font-variant-numeric:tabular-nums;}
+#guide-tools [hidden]{display:none;}
+[data-guide="assembly"] #canvas-host{height:clamp(320px,calc(100svh - 262px),800px);}
+@media(max-width:800px){
+ [data-guide="assembly"] #canvas-host{height:clamp(220px,37svh,410px);}
+ #guide-tools{padding:8px;gap:6px;}
+ .guide-row{grid-template-columns:minmax(0,1fr);gap:6px;}
+ .guide-row .guide-actions{justify-content:flex-start;}
+ #guide-rail{gap:8px;}
+}
 </style><meta name="kitchen-ui-revision" content="c7a5f91c43505b25d532"><meta name="kitchen-ui-page" content="plazio-bed"></head>
 <body class="kui plazio-page" data-default-variant="pdf-20261205" data-ui-density="editor">
 <header id="page-header"><div><h1 id="page-title">Шкаф-кровать Plazio</h1><p id="page-description" hidden>Просмотр сборки, узлов и движения</p></div></header>
@@ -6435,6 +6472,19 @@ function createMattress({T,Core,model,assembly,tag}){
  function update(state={}){mesh.position.copy(position);if(state.explode&&['panels','all'].includes(state.explodeScope))mesh.position.z-=.35*state.explode/100;}
  update();return {mesh,record,update,profile:{widthMm,lengthMm,heightMm,shortfallMm,supportClosedZmm:b.centerZmm+crownZ*1000,closedOriginMm:[(left.max[0]+right.min[0]-widthMm)/2,head.max[1],b.centerZmm+crownZ*1000-heightMm],status:record.status,productionApproved:false}};
 }
+// Pair a cup to the two holes in its host, keeping the drawing offsets visible.
+function hingeSeats(model,Core,id){
+ const profile=model.doors[id],door=model.parts.find(p=>p.id===id),host=model.parts.find(p=>p.id===profile.host);
+ const axis=profile.kind==='flap'?0:1;
+ const bores=(p,d)=>p.holes.filter(h=>h.diameter===d&&h.purpose==='Пет').map(h=>({p,h,start:Core.localToWorld(p,Core.holeXYZ(p,h))}));
+ const holes=bores(host,5);
+ return bores(door,35).map(cup=>{
+  const pair=holes.filter(b=>Math.abs(b.start[axis]-cup.start[axis])<20).sort((a,b)=>a.start[axis]-b.start[axis]);
+  if(pair.length!==2||pair[1].start[axis]-pair[0].start[axis]!==32||pair[0].start[2]!==pair[1].start[2])return {cup,pair:[]};
+  const center=pair[0].start.map((v,k)=>(v+pair[1].start[k])/2);
+  return {cup,pair,center,axis,offset:center[axis]-cup.start[axis]};
+ });
+}
 function createDoorHinges({T,Core,model,panelNodes,fixed,tag,profiles}){
  const metal=new T.MeshStandardMaterial({color:0x9ba2a8,metalness:.52,roughness:.32});
  const plateGeometry=new T.BoxGeometry(.005,.044,.023);
@@ -6454,13 +6504,16 @@ function createDoorHinges({T,Core,model,panelNodes,fixed,tag,profiles}){
   const mm=(x,y,z)=>new T.Vector3(x/1000,y/1000,z/1000);
   const centres=profile.host?door.holes.filter(h=>h.diameter===35).map(h=>[h.x,h.y]):profile.offsets.map(offset=>[
    flap?(offset<0?door.u+offset:offset):22,flap?door.v-22:offset]);
-  for(const [x,y] of centres){
+  const seats=model.doors&&profile.host?hingeSeats(model,Core,id):[];
+  for(const [i,[x,y]] of centres.entries()){
    const plate=new T.Mesh(plateGeometry,metal);
    const cup=new T.Mesh(cupGeometry,metal);
    const link=new T.Mesh(armGeometry,metal);
    const pivot=new T.Mesh(pivotGeometry,metal);
    const plateX=profile.edge==='right'?hostBox.min[0]-2.5:hostBox.max[0]+2.5;
    const center=flap?[door.origin[0]+x,hostBox.min[1]-2.5,Math.min(door.origin[2]-30,hostBox.max[2]-12)]:[plateX,door.origin[1]+y,door.origin[2]-38];
+   const seat=seats[i];
+   if(seat?.center){center[seat.axis]=seat.center[seat.axis];center[2]=seat.center[2];}
    plate.position.copy(mm(...center.map((v,i)=>v-host.origin[i])));
    if(flap)plate.rotation.z=Math.PI/2;
    cup.position.copy(mm(x,y,-2));
@@ -6517,7 +6570,7 @@ function createDrawerHardware({T,model,panelNodes,fixed,tag,steel,black,drawerOf
   slides.position.z=drawerOffset(model,d.front,state.drawerOpen,!!state.explode)/1000;
  }}};
 }
-const api={configure,create,createMattress,createDoorHinges,createDrawerHardware};if(typeof module!=='undefined'&&module.exports)module.exports=api;else root.PlazioPDFMechanisms=api;
+const api={configure,create,createMattress,createDoorHinges,hingeSeats,createDrawerHardware};if(typeof module!=='undefined'&&module.exports)module.exports=api;else root.PlazioPDFMechanisms=api;
 })(globalThis);
 
 // Review and preview adapter. All boards come from the same PDF records.
@@ -6690,6 +6743,8 @@ function createUI({U,$,model,state,apis,openTour,focusComparison,switchCompariso
  draw.append(make('p',model.doors?'Два деревянных ящика слева и металлический справа. Показанный ход служит для осмотра.':'Два ящика слева и один справа. Каждый ползунок двигает только свой фасад и короб; вся мебель остаётся видимой. 100% — модельная глубина короба, не подтверждённый ход направляющей.'));
  const drawerShortcut=U.Button({label:'Ящики',onClick:showDrawers});drawerShortcut.el.setAttribute('aria-controls','pdf-drawers');$('#compact-actions').append(drawerShortcut.el);apis.push(drawerShortcut);
  const doors=section('pdf-doors',model.doors?'Шесть дверец':'Дверцы шкафов');
+ const doorNote=make('p','');doorNote.id='pdf-door-note';
+ if(model.doors)doors.append(doorNote);
  const doorButtons=new Map(),doorActions=make('div');doorActions.id='pdf-door-buttons';doors.append(doorActions);
  for(const [id,p] of Object.entries(doorsForModel)){
   const button=U.Button({label:p.name,onClick:()=>toggleDoor(id,true)});
@@ -6711,7 +6766,14 @@ function createUI({U,$,model,state,apis,openTour,focusComparison,switchCompariso
  }
  const space=mattress(model),info=section('pdf-mattress','Место под матрас');info.append(make('p','Между деревянными царгами: '+space.widthMm+' × '+space.lengthMm+' мм. '+(model.confirmedMattress?'Ваш матрас 1600 мм шире проёма на '+space.shortfallMm+' мм. Куплен матрас 2000 × 1600 × 200 мм. Проверьте ширину фактического проёма на высоте ламелей.':'Матрас 1600×2000 шире проёма на '+space.shortfallMm+' мм. Размер 1500×2000 оставляет по 45 мм с боков, по длине запаса нет. Высота и посадка зависят от основания.')));const show=U.Button({label:'Показать проём под матрас',onClick:()=>openTour('tour-mattress')});info.append(show.el);apis.push(show);
  function sync(){
-  for(const [id,button] of doorButtons){const opened=readDoorAngle(state,id)>0;button.update({label:doorsForModel[id].name,pressed:opened,name:(opened?'Закрыть':'Открыть')+' · '+doorsForModel[id].name.toLowerCase()});}
+  if(model.doors)doorNote.textContent=state.angle>0?'№16 и №17 заблокированы. Сначала поднимите кровать.':'Показано открывание до 90°. Перед опусканием кровати закройте и заприте №16 и №17. В модели они закрываются автоматически.';
+  for(const [id,button] of doorButtons){
+   const profile=doorsForModel[id],deg=readDoorAngle(state,id),opened=deg>0;
+   const direction=profile.kind==='flap'?'вверх':profile.edge==='right'?'вправо':'влево';
+   const label=profile.name+(model.doors?' · '+(opened?Math.round(deg)+'°':direction):'');
+   const blocked=!!model.doors&&state.angle>0&&PDF.isMoving(model.parts.find(p=>p.id===id));
+   button.update({label,wrap:true,disabled:blocked,pressed:opened,name:(opened?'Закрыть':'Открыть')+' · '+profile.name.toLowerCase()});
+  }
   const rightActive=isDoorView(),rightInline=rightActive&&mobile.matches;doorPreview.hidden=!rightInline;if(rightActive){doorSection.open=true;if(doorSection.nextElementSibling!==measurements)$('#side-info').insertBefore(doorSection,measurements);}else if(doorSection.nextElementSibling!==info)$('#side-info').insertBefore(doorSection,info);const rightParent=rightInline?doorPreview:doorSection;if(rightControls.parentElement!==rightParent)rightParent.append(rightControls);for(const r of rightRanges){r.input.value=r.key==='door'?state.doorAngle||0:state.drawerOpen.R1||0;r.out.textContent=r.input.value+r.unit;r.api.update();}proofToggle.update({checked:!!state.provenance});baseToggle.update({checked:!!state.basePreview});legend.hidden=!state.provenance;const inline=draw.open&&mobile.matches&&!rightActive;preview.hidden=!inline;$('#angle-field').hidden=rightActive||state.explode>0||state.group==='cad';const parent=inline?preview:draw;if(drawerControls.parentElement!==parent)parent.append(drawerControls);for(const r of drawerRanges){r.input.value=state.drawerOpen[r.d.id]||0;r.out.textContent=r.input.value+'%';r.api.update();const action=Number(r.input.value)>0?'Закрыть':'Открыть';r.toggle.update({label:action,name:action+' ящик · '+r.d.name});}drawerShortcut.el.setAttribute('aria-expanded',String(draw.open));}
  const onDrawerToggle=()=>{sync();};draw.addEventListener('toggle',onDrawerToggle);apis.push({destroy(){draw.removeEventListener('toggle',onDrawerToggle);}});
  mobile.addEventListener('change',sync);apis.push({destroy(){mobile.removeEventListener('change',sync);}});
@@ -6726,6 +6788,439 @@ function createUI({U,$,model,state,apis,openTour,focusComparison,switchCompariso
  return {openComparison,openDrawers,showDrawers,openMeasurements,openAudit(){sourceAudit.open=true;sourceAudit.scrollIntoView({block:'nearest'});},sync};
 }
 const api={mattress,drawers,drawerOffset,doorProfiles,profilesFor,readDoorAngle,setDoorAngle,doorPose,audit,proofKind,proofStyles,dimensionProof,dimensionLabel,measureInstruction,measurementCases,changes,comparisonCases,comparisonIssues,visualTopics,createUI};if(typeof module!=='undefined'&&module.exports)module.exports=api;else root.PlazioPDFReview=api;
+})(globalThis);
+
+// December panels only. Order is an inspection sequence, never a rigging instruction.
+(function(root){
+'use strict';
+const hardware=[
+ // Name, quantity, evidence, application, related panel numbers. No prices or client data.
+ ['Конфирмат 7×50',106,'Заказ · 7','Сквозное Ø8 в пласти и торцевое Ø5×37. Сверить пары в шагах.',[9,11,21,26,38]],
+ ['Заглушка Ø13',106,'Заказ · 5','Под цвет поверхности, после проверки стяжек.',[5,7,19]],
+ ['Rastex · эксцентрик',87,'Смета · 33','Гнёзда Ø15×12,5. В заказе видны заглушки, наличие самих стяжек проверить.',[44,28,2,3,47,49,42]],
+ ['Дюбель DU 324 для стяжки',87,'Смета · 12','Ответная часть Rastex. Проверить комплект и исполнение до монтажа.',[44,28,2,3,47,49,42]],
+ ['Заглушка Rastex',87,'Заказ · 4','Устанавливается после контроля стяжек.',[9,28,30]],
+ ['Шкант 8×30',11,'Заказ · 19','Цоколь и два деревянных ящика. Проверить парные гнёзда Ø8.',[44,47,49,56,57]],
+ ['Гвоздь 2×25',163,'Заказ · 1','Задники. Шаг и распределение по листам не указаны.',[66,67,68,69,70,71]],
+ ['Петля вкладная 110° с доводчиком','6 компл.','Смета · 26','Крестовая планка, евровинты. Вероятно, №16 и 17. Сверить наложение.',[16,17]],
+ ['Петля накладная 110° с доводчиком','14 компл.','Смета · 27','Крестовая планка, евровинты. Предварительно №1, 23 и 50. Проверить подъёмные фасады.',[1,23,50]],
+ ['Замок секретерный №138',2,'Заказ · 6','№16 и 17, сквозное Ø20. В смете указан МДМ 507-11. Сверить замену.',[16,17]],
+ ['Ответная планка A0007 (DS-02) CR',2,'Смета · 25','Г-образная, хром. Сверить с фактическим замком.',[16,17]],
+ ['BOYARD B-Slide DB9991Zn/400','2 компл.','Смета · 13','Два левых деревянных ящика.',[47,49]],
+ ['BOYARD СТАРТ SB18.1/270','1 компл.','Смета · 14','Правый ящик с металлическими бортами.',[46,48]],
+ ['Евровинт 6,3×13',4,'Заказ · 3','Четыре точки направляющих правой тумбы.',[42,43]],
+ ['Полкодержатель 5/5×16,5',8,'Заказ · 14','По четыре на №41 и вставку №32. Опоры №52 уточнить.',[41,32]],
+ ['Ножка PI09',6,'Заказ · 11','Под №9. В смете ОШ5044, проверить замену и высоту.',[9]],
+ ['Опора кухонная 100–120 мм',4,'Заказ · 12','Под №26, четыре группы по четыре метки.',[26]],
+ ['Подпятник',4,'Заказ · 13','Позиции на правой тумбе требуют сверки.',[42,43]],
+ ['Саморез 3,5×16',120,'Заказ · 15','Разбивка по узлам не указана.',[]],
+ ['Саморез 3,5×19',15,'Заказ · 16','Разбивка по узлам не указана.',[]],
+ ['Саморез 4×30',40,'Заказ · 18','Расхождение со сметой 3,5×30. Проверить назначение и толщину пакета.',[]],
+ ['Саморез 3,5×51',6,'Заказ · 17','В смете 4×50. Назначение не подтверждено.',[]],
+ ['Дюбель ШАРК 6×37',6,'Заказ · 2','Наличие в списке не подтверждает пригодность для анкеровки кровати.',[]],
+ ['Plazio · подъёмный механизм','Уточнить','Модель','Левый и правый узлы, шарниры, газлифты и крепления показаны для примерки. Проверить паспорт, ось и конфликт с №28.',[28]],
+ ['Рама, ламели и опоры кровати','Уточнить','Модель','Нужна фактическая комплектация основания и опоры у ног.',[21]],
+ ['Крепление к стене и между секциями','Уточнить','Монтаж','Нужны основание стены, схема крепления и допуски изготовителя.',[33,45]],
+];
+const sequence=[
+ ['Дно и опоры','C-bottom','Положите №9 передним торцом с отверстиями под цоколь к себе. Проверьте шесть мест опор.','6 ножек PI09. Исполнение и высоту сверить с комплектом.'],
+ ['Цоколь','C-plinth','Совместите тыльную сторону №44 с передним торцом №9.','4 шканта 8×30 и 4 стяжки Rastex с DU 324.'],
+ ['Боковины короба','C-L C-R','№5 слева, №4 справа. Пазы обращены внутрь. Нижние торцы стоят на №9.','4 конфирмата 7×50 через дно в торцы боковин.'],
+ ['Связи и верх','C-back-low C-back-high C-top','№6 сзади внизу, №22 сзади вверху. №12 между боковинами, над №22.','Конфирматы через №4, 5 и 12. У связей есть несовпадения осей. Сверить до затяжки.'],
+ ['Антресоль · короб','C-mezz-floor C-mezz-left C-mezz-divider C-mezz-right C-mezz-top','Между №11 и №10 поставьте обе №59 по краям и №60 по центру. Метки под планки №10 направлены вниз.','12 конфирматов через дно и крышку в торцы стоек.'],
+ ['Антресоль · задник','C-mezz-back','Сверьте диагонали и приложите №69 сзади к антресоли.','Гвозди 2×25 по заказу. Точки крепления задника и стыковку с коробом уточнить.'],
+ ['Левая тумба','L-bottom L-low-L L-low-R L-shelf-0 L-plinth-support','№35 слева и №34 справа на №26. №29 закрывает верх, №55 стоит под дном у переднего края.','10 конфирматов, 4 кухонные опоры. Направляющие B-Slide ставятся на внутренние метки боковин.'],
+ ['Левая тумба · задник и цоколь','L-low-back L-plinth','№70 сзади, №58 перед опорной планкой №55.','Задник — гвозди 2×25 по ведомости. Крепление лицевого цоколя уточнить.'],
+ ['Левый шкаф · стойки и полки','L-side-L L-side-R L-shelf-1 L-shelf-2 L-shelf-3 L-shelf-4 L-shelf-5','№7 слева, разметкой петель внутрь. №8 справа. Пять №29 между ними, снизу вверх.','Конфирматы через боковины. Две промежуточные полки требуют проверки высот.'],
+ ['Левый шкаф · задник и торец','L-back L-outside-trim','Проверьте диагонали. №67 сзади, №31 снаружи слева у фасадной кромки.','Гвозди 2×25 для задника. Крепление стойки №31 не задано.'],
+ ['Нижний ящик · короб','L-drawer-0-L L-drawer-0-R L-drawer-0-back L-drawer-0-bottom','Высокий борт №62 слева, низкий №64 справа. №56 сзади, №30 между бортами.','По присадке — Rastex, шкант и конфирматы. Сверьте отверстия бортов и дна.'],
+ ['Нижний ящик · фасад и вставка','L-drawer-front-0 L-drawer-0-inlay','№47 спереди. Съёмная №32 опирается на борта над дном.','4 Rastex, 2 шканта на фасад по схеме отверстий. 4 полкодержателя и комплект DB9991Zn/400.'],
+ ['Верхний ящик · короб','L-drawer-1-L L-drawer-1-R L-drawer-1-back L-drawer-1-bottom','№61 слева, №63 справа. №57 сзади, второй экземпляр №30 между бортами.','Конфирматы, шканты и Rastex по присадке. Сверить отверстия до сборки.'],
+ ['Верхний ящик · фасад','L-drawer-front-1','Разместите №49 выше №47. Различайте фасады по высоте гнёзд для шкантов.','По отверстиям фасада 4 Rastex и 2 шканта. Второй комплект DB9991Zn/400.'],
+ ['Правая тумба','R-low-L R-low-R R-low-back R-drawer-floor R-low-top','№43 слева, №42 справа. №36 сзади под №37, сверху №38. Планки петель снизу №37.','Слева конфирматы, справа Rastex. 4 евровинта 6,3×13 для направляющих. Подпятники уточнить.'],
+ ['Правая тумба · задник','R-upper-low-back','№71 закрывает заднюю часть только на высоте ящика.','Гвозди 2×25. Сверить контур перед креплением.'],
+ ['Правый ящик','R-drawer-1-bottom R-drawer-1-back R-drawer-front-1','№46 между металлическими бортами. №65 сзади, №48 спереди по четырём меткам.','BOYARD СТАРТ SB18.1/270. Фиксаторы и крепёж фасада сверить с инструкцией комплекта.'],
+ ['Правый шкаф','R-side-L R-side-R R-upper-floor R-shelf-2 R-top','№19 слева с метками под петли, №18 справа. №38 снизу, №39 ближе к верху и №40 сверху.','Со стороны №19 конфирматы, со стороны №18 Rastex. Сверить глубину посадки.'],
+ ['Правый шкаф · полка и задник','R-back R-shelf-1','№68 сзади. №41 на одинаковой высоте во всех четырёх точках под №39.','Гвозди 2×25 для задника и 4 полкодержателя Ø5.'],
+ ['Стыки секций','joint-block-0 joint-block-1 joint-block-2 joint-block-3 joint-block-4 R-return C-cover-L C-cover-R','Две стойки №33 слева от короба, три справа. №20 на правом возврате, обе №45 закрывают стыки.','Стоп до монтажа. Нужна схема межсекционных стяжек и крепления к стене. Анкеры не подобраны.'],
+ ['Кровать · центральная секция','B-divider-1 B-divider-2 B-shelf-centre B-floor B-band-high','Слева №25, справа №24 с отверстиями под петли. №51 между ними. №28 внизу и №27 сверху.','Конфирматы через №27, 28 и перегородки. №51 требует сверки. Конфликт №28 с механизмом не устранён.'],
+ ['Кровать · боковые полки','B-shelf-L-0 B-shelf-L-1 B-shelf-R-0 B-shelf-R-1','Две №53 слева от №25, две №54 справа от №24.','Через перегородки в торцы полок — по 2 конфирмата. Наружные и передние соединения — Rastex.'],
+ ['Кровать · царги и изголовье','B-side-L B-side-R B-bottom','№15 слева, №14 справа, вырезы R20 у изголовья №21.','В №21 четыре сквозных отверстия под конфирматы к царгам. Полки к царгам — Rastex.'],
+ ['Кровать · задник и полки','B-back B-shelf-centre-0 B-shelf-centre-1','№66 сзади центральной секции. Обе №52 в среднем отделении.','Крепление и удержание №52 при повороте не установлены. Не опускайте кровать с незакреплёнными полками.'],
+ ['Кровать · неподвижные фасады','B-front-L B-front-R','№3 слева и №2 справа. Гнёзда штоков обращены к торцам полок и стоек.','По 16 соединений Rastex с DU 324 на фасад по присадке.'],
+ ['Кровать · верх','B-top','№13 поверх царг и неподвижных фасадов.','Шесть гнёзд под штоки Rastex. До фиксации проверить смещение ответных отверстий.'],
+ ['Механизм и основание','','Сопоставьте обе стороны Plazio с царгами и коробом. Ось примерочная. Полка №28 пересекает механизм.','Стоп. Без монтажной карты, проверки опор и анкеровки не устанавливать механизм. Газлифты не нагружать. Матрас на 10 мм шире проёма.'],
+ ['Кровать · две дверцы','B-front-C-high B-front-C-low','№16 сверху, №17 снизу. Обе открываются вправо, ответные планки на №24.','По 3 петли в чашки Ø35×13. По замку в Ø20 слева. Проверить тип замка и ответной планки.'],
+ ['Антресоль · фасад','C-mezz-door','№23 открывается вверх. Четыре планки на нижней плоскости №10.','4 петли, чашки Ø35×13. Проверить удержание открытого фасада.'],
+ ['Левый шкаф · дверь','L-door','Первый экземпляр №1 на левой стойке №7. Чашки слева при взгляде спереди.','4 петли и 4 ответные планки. По два отверстия Ø5 на планку.'],
+ ['Правый шкаф · дверь','R-door','Второй экземпляр №1 на стойке №19. Петли тоже слева.','4 петли и 4 ответные планки. Проверить зазор у накладки №45.'],
+ ['Правая тумба · дверца','R-lower-door','№50 под ящиком. Поднимается за нижний край, навеска на полке №37.','2 петли, 2 планки. Проверить зазор до №48 и ограничение хода.'],
+ ['Общий вид','','Проверьте зазоры и совпадение деталей по узлам. Центральные дверцы должны быть закрыты и заперты перед движением.','До монтажа сверить 20 чашек против 16 оплаченных отверстий Ø35, полку №28, опоры, крепление стены и фактическую раму.']
+];
+function joints(parts,core){
+ const bores=parts.flatMap(p=>p.holes.map(h=>{
+  const a=core.holeXYZ(p,h),edge=h.face.length===2,axis=edge?(h.face[0]==='U'?0:1):2;
+  const start=core.localToWorld(p,a),dir=p.axes[axis],k=dir.findIndex(x=>x!==0);
+  return {p,h,k,start,edge,normal:(['A','U0','V0'].includes(h.face)?-1:1)*dir[k]};
+ }));
+ const pairs=[];
+ for(const a of bores){
+  const type=a.h.purpose;
+  if(!a.edge||!['Кон','Шка','Экс'].includes(type))continue;
+  const hits=bores.filter(b=>!b.edge&&a.p!==b.p&&b.h.purpose===type&&b.k===a.k&&b.h.diameter===8&&
+   (type==='Кон'?b.h.kind==='through':b.h.depth===12&&a.normal===-b.normal)&&
+   a.start.every((x,k)=>k===a.k?Math.abs(x-(b.start[k]-(type==='Кон'&&a.normal===b.normal?b.normal*b.p.t:0)))<.001:Math.abs(x-b.start[k])<.001));
+  pairs.push({type,a,b:hits.length===1?hits[0]:null});
+ }
+ return pairs;
+}
+function plan(m,core){
+ const ids=new Map(m.parts.map(p=>[p.id,p])),seen=new Set(),pairs=joints(m.parts,core);
+ const steps=sequence.map(([title,list,description,fixings],index)=>{
+  const added=list?list.split(' '):[];
+  for(const id of added){if(!ids.has(id)||seen.has(id))throw Error('Проверить шаг '+title+' · '+id);seen.add(id);}
+  const links=pairs.filter(j=>j.b&&seen.has(j.a.p.id)&&seen.has(j.b.p.id)&&(added.includes(j.a.p.id)||added.includes(j.b.p.id)));
+  const unmatched=pairs.filter(j=>!j.b&&added.includes(j.a.p.id));
+  return {index,title,added,description,fixings,links,unmatched,installed:[...seen]};
+ });
+ if(seen.size!==m.parts.length)throw Error('Неполный комплект');
+ const partsByType=hardware.map(([name,qty,src,usage,nos])=>{
+  const type=name.startsWith('Конфирмат')||name.startsWith('Заглушка Ø13')?'Кон':name.includes('Rastex')||name.includes('DU 324')?'Экс':name.startsWith('Шкант')?'Шка':'';
+  const related=steps.filter(s=>type?s.added.some(id=>ids.get(id).holes.some(h=>h.purpose===type)):
+   name.startsWith('Рама,')?s.title==='Механизм и основание':s.added.some(id=>nos.includes(ids.get(id).partNo)));
+  return [name,qty,src,usage,related];
+ });
+ return {steps,ids,hardware:partsByType};
+}
+const api={hardware,plan,joints};
+if(typeof module!=='undefined'&&module.exports)module.exports=api;else root.PlazioGuide=api;
+})(globalThis);
+
+// Assembly presentation for the original December bill of materials.
+(function(root){
+'use strict';
+function mount({U,T,Core,model,panelNodes,records,scene,modelRoot,frameBox,boundsFor,requestDraw,navigation,begin,end,inspect,showTour,seats,alignHinges,resize}){
+ const {steps,ids,hardware}=root.PlazioGuide.plan(model,Core);
+ const $=s=>document.querySelector(s),el=(tag,copy,cls)=>U.node(tag,cls,copy);
+ const nav=el('div'),page=el('section'),rail=el('section'),toolbar=el('div');
+ nav.id='guide-nav';page.id='guide-list';rail.id='guide-rail';toolbar.id='guide-tools';
+ $('main').prepend(nav,page);$('#inspection-sidebar').prepend(rail);$('#scene-panel').prepend(toolbar);
+ const buttons={},lifetime=[],transient=[];
+ let mode='',index=0,focus='',one=false,whole=false,raf=0,timer=0,playing=false,positions=[],shown=new Set();
+ const append=(host,api,stable=false)=>{host.append(api.el);(stable?lifetime:transient).push(api);return api;};
+ const button=(host,label,onClick,props={},stable=false)=>append(host,U.Button({label,onClick,wrap:true,...props}),stable);
+ const partLabel=p=>{
+  const copies=model.parts.filter(t=>t.partNo===p.partNo);
+  return p.name+(copies.length>1?' · '+(copies.indexOf(p)+1)+' из '+copies.length:'');
+ };
+ const dims=p=>[p.u,p.v,p.t].join(' × ')+' мм';
+ const count=(arr,key)=>new Set(arr.map(p=>p[key])).size;
+ const names={Кон:'Конфирмат 7×50',Шка:'Шкант 8×30',Экс:'Rastex + DU 324'};
+ const locationOf=r=>{
+  const copies=model.parts.filter(t=>t.partNo===r.p.partNo);
+  return '№'+r.p.partNo+(copies.length>1?'['+(copies.indexOf(r.p)+1)+']':'')+' '+r.h.face+' ('+r.h.x+' / '+r.h.y+')';
+ };
+ const original=new Map();
+ const dotShape=new T.SphereGeometry(.006,16,10),dotInk=new T.MeshBasicMaterial({color:0xbd5015,transparent:true,depthTest:false,depthWrite:false,toneMapped:false});
+ const dowel=new T.Mesh(new T.CylinderGeometry(.004,.004,.030,32),new T.MeshStandardMaterial({color:0xbd752c}));
+ let screw;
+ const marks=new T.Group();scene.add(marks);
+ function clear(){
+  cancelAnimationFrame(raf);clearTimeout(timer);raf=timer=0;
+  for(const entry of positions)entry.node.position.copy(entry.to);
+  positions=[];marks.clear();
+  for(const api of transient.splice(0).reverse())api.destroy();
+  for(const host of [page,rail,toolbar])host.replaceChildren();
+ }
+ function href(){
+  const url=new URL(location.href);
+  for(const key of ['view','step'])url.searchParams.delete(key);
+  if(mode!=='model')url.searchParams.set('view',mode);
+  if(mode==='assembly')url.searchParams.set('step',index+1);
+  history.replaceState(null,'',url);
+ }
+ function open(next,step=index,auto=false){
+  const was=mode;
+  clear();mode=next;index=Math.max(0,Math.min(steps.length-1,Number.isInteger(step)?step:0));playing=auto;
+  document.body.dataset.guide=mode;
+  navApi.update({selected:buttons[mode].el});
+  page.hidden=!['parts','hardware'].includes(mode);
+  toolbar.hidden=rail.hidden=mode!=='assembly';
+  if(was==='assembly'&&mode!=='assembly'){
+   for(const [o,v] of original)o.visible=v;
+   original.clear();end();
+  }
+  if(mode==='assembly'){
+   if(was!=='assembly'){
+    begin();modelRoot.traverse(o=>{if(o.isMesh)original.set(o,o.visible);});
+   }
+   renderStep();$('#inspection-sidebar').scrollTop=0;
+  }else if(!page.hidden)renderList();
+  else if(was)resize();
+  href();
+  if(was&&was!==mode)nav.scrollIntoView({block:'nearest'});
+ }
+ for(const [id,title] of [['model','Макет'],['assembly','Сборка'],['parts','Детали'],['hardware','Фурнитура']]){
+  buttons[id]=button(nav,title,()=>open(id),{size:'sm',variant:'quiet'},true);
+ }
+ const navApi=U.Navigation({el:nav,name:'Разделы Plazio',controlled:true});lifetime.push(navApi);
+ function jump(p){
+  focus=p.id;one=false;whole=false;
+  open('assembly',steps.findIndex(s=>s.added.includes(p.id)));
+ }
+ function detail(p){open('model');inspect(p);}
+ function renderList(){
+  const boards=mode==='parts',panel=el('div',null,'guide-intro'),rows=el('div',null,'guide-rows');
+  const heading=el('h2',boards?'Детали · '+count(model.parts,'partNo')+' позиция, '+model.parts.length+' панелей':'Фурнитура и крепёж');
+  const result=el('small');result.setAttribute('role','status');
+  panel.append(heading);page.append(panel);
+  const items=[];
+  function filter(value){
+   const q=value.trim().toLowerCase().replace(/^№\s*/,'');
+   let n=0;
+   for(const [row,key,num] of items){
+    row.hidden=!(/^\d+$/.test(q)&&boards?String(num)===q:key.includes(q));
+    if(!row.hidden)n++;
+   }
+   result.textContent=n?'Показано '+n+' из '+items.length:'Совпадений нет. Измените запрос.';
+  }
+  append(panel,U.TextInput({type:'search',name:'Поиск',placeholder:boards?'Номер или название детали':'Название или артикул',onInput:filter}));
+  page.append(el('p',boards?'Размеры готовых панелей в мм. Задники по заказу 3 мм, в смете 4 мм. У каждого экземпляра свой шаг.':'Заказ от 08.12 и смета от 03.12 указаны раздельно. Число после источника — строка. В смете 20 петель, на чертежах 20 чашек Ø35. В заказе оплачено сверление 16 отверстий Ø35. Проверьте фактическую присадку.'),result,rows);
+  if(boards)for(const p of [...model.parts].sort((a,b)=>a.partNo-b.partNo)){
+   const row=el('div',null,'guide-row'),info=el('div'),actions=el('div',null,'guide-actions'),step=steps.find(s=>s.added.includes(p.id));
+   info.append(el('strong',partLabel(p)),el('small',model.groups[p.group]+' · лист '+p.source.page+' · сборка '+p.source.assemblyPage));
+   const size=el('div',dims(p));size.append(el('small',p.holes.length+' отв. · '+(p.t===3?'ЛХДФ':'ЛДСП')));
+   button(actions,'В 3D',()=>detail(p),{size:'sm',name:'В 3D · '+partLabel(p)});
+   button(actions,'Шаг '+(step.index+1),()=>jump(p),{size:'sm',variant:'quiet',name:'К шагу · '+partLabel(p)});
+   row.append(info,size,actions);rows.append(row);items.push([row,row.textContent.toLowerCase(),p.partNo]);
+  }else for(const [name,qty,src,usage,related] of hardware){
+   const row=el('div',null,'guide-row'),info=el('div'),use=el('div',usage),actions=el('div',null,'guide-actions');
+   info.append(el('strong',name+' · '+(typeof qty==='number'?qty+' шт.':qty)),el('small',src));
+   if(name.startsWith('Plazio'))button(actions,'Узел в 3D',()=>{open('model');showTour('tour-mechanism');},{size:'sm'});
+   else if(related.length)append(actions,U.NativeSelect({name:'Шаги · '+name,options:[{label:'К шагу…',value:''},...related.map(s=>({label:(s.index+1)+' · '+s.title,value:s.index}))],onChange:v=>{if(v!==''){focus='';one=whole=false;open('assembly',Number(v));}}}));
+   else actions.append(el('small','Нет привязки'));
+   row.append(info,use,actions);rows.append(row);items.push([row,[name,usage,src].join(' ').toLowerCase()]);
+  }
+  filter('');
+ }
+ function renderStep(){
+  const s=steps[index],last=index===steps.length-1;
+  if(!s.added.includes(focus))focus='';
+  if(!focus)one=false;
+  function go(i,play=false){focus='';one=false;open('assembly',i,play);}
+  const title=el('h2',s.title),counter=el('strong','Шаг '+(index+1)+' / '+steps.length);
+  counter.setAttribute('role','status');
+  const controls=el('div',null,'guide-actions');toolbar.append(controls);
+  button(controls,'Назад',()=>go(index-1),{disabled:index===0,size:'sm'});
+  controls.append(counter);
+  button(controls,last?'В начало':'Далее',()=>go(last?0:index+1),{variant:'primary',size:'sm'});
+  const play=button(controls,playing?'Пауза':'Авто',()=>{if(playing){clearTimeout(timer);cancelAnimationFrame(raf);playing=false;play.update({label:'Авто'});}else go(last?0:index,true);},{size:'sm'});
+  if(s.added.length)button(controls,'Повторить',()=>go(index),{size:'sm',variant:'quiet'});
+  append(toolbar,U.NativeSelect({name:'Перейти к шагу',value:index,options:steps.map(t=>({value:t.index,label:(t.index+1)+' · '+t.title})),onChange:v=>go(Number(v))}));
+  const progress=el('progress');progress.max=model.parts.length;progress.value=s.installed.length;progress.setAttribute('aria-label','Установлено панелей');
+  rail.append(el('small',s.installed.length+' из '+model.parts.length+' панелей · осталось '+(model.parts.length-s.installed.length)),progress,title,el('p',s.description),el('strong','Крепёж и проверка'),el('p',s.fixings));
+  if(s.unmatched.length)rail.append(el('p','Сверить торцевые отверстия без точной пары в модели · '+s.unmatched.length+'. Не сверлить по анимации.','guide-warn'));
+  const commands=el('div',null,'guide-actions');rail.append(commands);
+  const back=button(controls,'Вернуться к шагу',()=>go(index),{size:'sm'});back.el.hidden=true;
+  const hingePoints=s.added.filter(id=>model.doors[id]).flatMap(seats);
+  const points=[...s.links.map(j=>j.a),...hingePoints.map(h=>h.cup)];
+  let pins=false,togglePins;
+  function showPoint(r){
+   const dot=new T.Mesh(dotShape,dotInk);
+   dot.renderOrder=30;dot.position.fromArray(r.start).multiplyScalar(.001);marks.add(dot);
+   return dot;
+  }
+  function zoom(j){
+   if(playing)play.el.click();
+   if(slide)slide.label.hidden=true;
+   back.el.hidden=false;back.el.scrollIntoView({block:'nearest'});
+   joint(j,showPoint);
+  }
+  const next=()=>open('assembly',index);
+  if(!last)button(commands,whole?'Только узел':'Общий вид',()=>{one=false;whole=!whole;next();},{size:'sm',pressed:whole});
+  if(focus){
+   button(commands,one?'С окружением':'Отдельно',()=>{one=!one;next();},{size:'sm',pressed:one});
+   button(commands,'Карточка',()=>detail(ids.get(focus)),{size:'sm'});
+  }
+  if(points.length&&!one){
+   togglePins=button(commands,'Показать точки · '+points.length,()=>{
+    if(!back.el.hidden){next();return;}
+    if(playing)play.el.click();
+    pins=!pins;marks.clear();
+    if(pins){
+     cancelAnimationFrame(raf);
+     position(1,slide);
+     for(const r of points)showPoint(r).scale.setScalar(2.4);
+    }
+    togglePins.update({pressed:pins,label:pins?'Скрыть точки':'Показать точки · '+points.length});requestDraw();
+   },{size:'sm',pressed:false});
+  }
+  if(s.added.length)rail.append(el('strong','Добавляем · '+s.added.length),el('small',focus?'Оранжевым выделена выбранная панель.':'Новые панели выделены бирюзовым.'));
+  if(last)button(rail,'Открыть макет и проверить дверцы',()=>{open('model');$('#compact-actions [aria-controls="pdf-doors"]').click();});
+  for(const id of s.added){
+   const p=ids.get(id),block=el('div',null,'guide-piece');
+   button(block,partLabel(p),()=>{one=false;focus=focus===id?'':id;next();},{size:'sm',pressed:focus===id});
+   block.append(el('small',dims(p)+' · лист '+p.source.page+' · сборка '+p.source.assemblyPage));
+   rail.append(block);
+  }
+  if(!s.added.length&&!last)button(rail,'Проверить механизм в 3D',()=>{open('model');showTour('tour-mechanism');});
+  const groups=new Map();
+  if(hingePoints.length){
+   const offsets=new Set();
+   for(const h of hingePoints)if(h.offset)offsets.add('№'+h.cup.p.partNo+' · центр планки на '+Math.abs(h.offset).toLocaleString('ru-RU')+' мм '+(h.axis===0?(h.offset>0?'правее':'левее'):(h.offset>0?'выше':'ниже'))+' центра чашки.');
+   if(offsets.size)rail.append(el('p',[...offsets].join(' ')+' Сверить по месту перед монтажом.','guide-warn'));
+   const block=el('details');block.append(el('summary','Чашка Ø35 и планка · '+hingePoints.length));rail.append(block);appendDisclosure(block);
+   for(const {cup,pair} of hingePoints){
+    if(!pair.length){block.append(el('p',locationOf(cup)+' · сверить планку'));continue;}
+    button(block,locationOf(cup)+' ↔ '+pair.map(locationOf).join(' и '),()=>zoom({a:cup,b:pair[0],pair}),{size:'sm',variant:'quiet'});
+   }
+  }
+  for(const j of s.links){
+   const key=names[j.type]+' · №'+j.b.p.partNo+' ↔ №'+j.a.p.partNo;
+   if(!groups.has(key))groups.set(key,[]);
+   groups.get(key).push(j);
+  }
+  if(groups.size)rail.append(el('strong','Совпадения осей · '+s.links.length),el('small','Нажмите на пару для крупного плана. В скобках координаты в мм на указанной грани. A и B — пласти, U и V — торцы. В квадратных скобках номер экземпляра.'));
+  for(const [name,links] of groups){
+   const block=el('details');block.append(el('summary',name+' · '+links.length));rail.append(block);
+   appendDisclosure(block);
+   for(const j of links)button(block,locationOf(j.b)+' ↔ '+locationOf(j.a),()=>zoom(j),{size:'sm',variant:'quiet'});
+  }
+  if(s.unmatched.length){
+   const list=el('details');list.append(el('summary','Какие отверстия сверить'));
+   for(const j of s.unmatched)list.append(el('p',locationOf(j.a)+' · '+names[j.type]));
+   rail.append(list);appendDisclosure(list);
+  }
+  rail.append(el('small','Порядок для осмотра. Движение деталей условное. Монтаж и нагрузки не подтверждены.'));
+  const stock=el('details');stock.append(el('summary','Осталось установить · '+(model.parts.length-s.installed.length)));
+  for(const p of model.parts.filter(p=>!s.installed.includes(p.id)).sort((a,b)=>a.partNo-b.partNo))button(stock,partLabel(p),()=>jump(p),{size:'sm',variant:'quiet'});
+  if(!last){rail.append(stock);appendDisclosure(stock);}
+  function appendDisclosure(block){transient.push(U.Disclosure({el:block}));}
+  let slide;
+  if(s.added.length&&!one){
+   const label=el('label',null,'guide-slide'),input=el('input'),out=el('output');
+   input.type='range';input.min=0;input.max=100;input.setAttribute('aria-label','Установка деталей');
+   label.append(el('span','Установка'),input,out);toolbar.append(label);
+   const api=U.RangeField({input,el:label,output:out});transient.push(api);
+   slide={set(v){input.value=Math.round(v*100);out.value=input.value+'%';api.update();}};
+   input.addEventListener('input',()=>{
+    if(playing)play.el.click();
+    cancelAnimationFrame(raf);marks.clear();
+    if(pins){pins=false;togglePins.update({pressed:false,label:'Показать точки · '+points.length});}
+    position(Number(input.value)/100,slide);
+   });
+   slide.label=label;
+  }
+  resize();show(s,slide);
+  if(playing&&!last)timer=setTimeout(()=>go(index+1,true),5200);
+  if(last){playing=false;play.update({label:'Авто'});}
+ }
+ function position(t,slide){
+  for(const {node,to,offset} of positions)node.position.copy(to).addScaledVector(offset,1-t);
+  slide?.set(t);alignHinges();requestDraw();
+ }
+ function show(s,slide){
+  const fresh=s.added,mechanism=s.title==='Механизм и основание',last=s.index===steps.length-1;
+  const groups=new Set(fresh.map(id=>ids.get(id).group));
+  const relevant=new Set([...fresh,...s.links.flatMap(j=>[j.a.p.id,j.b.p.id])]);
+  for(const id of fresh)if(model.doors[id]){
+   const host=ids.get(model.doors[id].host);
+   relevant.add(host.id);
+   for(const k of s.installed){
+    const other=ids.get(k);
+    if(other.group===host.group&&(!host.id.startsWith('C-mezz')||k.startsWith('C-mezz')))relevant.add(k);
+   }
+  }
+  if(fresh.includes('R-lower-door')){
+   relevant.clear();
+   for(const k of s.installed)if(/^R-(low-|drawer-|upper-low-|lower-door)/.test(k))relevant.add(k);
+  }
+  for(const id of s.installed){
+   const p=ids.get(id);
+   if((!fresh.includes('R-lower-door')&&groups.has(p.group))||fresh.some(n=>model.drawers.some(d=>d.parts.includes(n)&&d.parts.includes(id))))relevant.add(id);
+  }
+  if(mechanism)for(const id of ['B-side-L','B-side-R','B-floor','C-L','C-R'])relevant.add(id);
+  if(s.added.includes('joint-block-0'))for(const id of ['L-side-R','R-side-L'])relevant.add(id);
+  shown=one?new Set([focus]):whole||last?new Set(s.installed):relevant;
+  // apply() resets the original materials and visibility on exiting the guide.
+  modelRoot.traverse(o=>{
+   if(!o.isMesh)return;
+   const id=o.userData.recordId,p=records.get(id);
+   if(!p||ids.has(id))return;
+   const hinge=p.kind==='hinge-preview'&&p.hostPartIds.every(k=>shown.has(k));
+   const rail=p.kind==='drawer-hardware'&&p.hostPartIds.some(k=>shown.has(k));
+   const foot=id.startsWith('foot-')&&shown.has(p.group==='central-case'?'C-bottom':'L-bottom');
+   o.visible=last?original.get(o):!!(!one&&(hinge||rail||foot||mechanism&&(p.sourceKind==='step'||p.previewLayer==='base')));
+  });
+  for(const [id,n] of panelNodes){
+   n.visible=shown.has(id);n.position.copy(n.userData.base);
+   const mat=n.children[0].material;
+   mat.color.set(id===focus?0xd77532:fresh.includes(id)?0x39988e:0xd9d3c6);
+   const faded=!!focus&&focus!==id||mechanism&&id!=='B-floor';
+   mat.transparent=faded;mat.opacity=faded?.22:1;mat.depthWrite=!faded;
+   if(mechanism&&id==='B-floor')mat.color.set(0xd78844);
+  }
+  scene.updateMatrixWorld(true);
+  const nodes=[...shown].map(id=>panelNodes.get(id)),box=boundsFor(nodes,true);
+  const back=fresh.some(id=>id.includes('back'))&&!fresh.includes('B-divider-1')&&!fresh.includes('R-drawer-front-1');
+  for(const id of fresh){
+   if(!shown.has(id)||one)continue;
+   const node=panelNodes.get(id),to=node.position.clone(),p=ids.get(id);
+   const dir=p.t===3?[0,0,-1]:p.axes[2][0]?[p.origin[0]<box.getCenter(new T.Vector3()).x*1000?-1:1,0,0]:p.axes[2][1]?[0,1,0]:[0,0,1];
+   const offset=new T.Vector3(...dir).multiplyScalar(.12);
+   positions.push({node,to,offset});
+  }
+  if(focus&&!one)box.copy(boundsFor([panelNodes.get(focus)],true)).expandByScalar(.095);
+  navigation.cancel();navigation.setAnchor(null,'узел сборки');
+  if(positions.length)box.expandByScalar(.055);
+  frameBox(box,back&&!whole?'bedHead':'iso',true);
+  const start=performance.now(),instant=matchMedia('(prefers-reduced-motion: reduce)').matches||!!focus;
+  function tick(time){
+   const t=instant?1:Math.max(0,Math.min(1,(time-start)/1000));
+   position(t*t*(3-2*t),slide);if(t<1&&positions.length)raf=requestAnimationFrame(tick);
+  }
+  tick(start);
+ }
+ function joint(j,showPoint){
+  cancelAnimationFrame(raf);clearTimeout(timer);playing=false;
+  for(const {node,to} of positions)node.position.copy(to);
+  const a=j.a.p.id,b=j.b.p.id;
+  modelRoot.traverse(o=>{
+   const id=o.userData.recordId;
+   if(o.isMesh&&records.has(id)&&!ids.has(id))o.visible=!!j.pair&&id===a+'-hinges';
+  });
+  for(const [id,node] of panelNodes){
+   node.visible=id===a||id===b;
+   const mat=node.children[0].material;
+   mat.color.set(id===a?0x39988e:0xd9d3c6);mat.transparent=true;mat.opacity=.56;mat.depthWrite=false;
+  }
+  marks.clear();
+  alignHinges();
+  const center=new T.Vector3(...j.a.start).multiplyScalar(.001);
+  if(j.type==='Кон'||j.type==='Шка'){
+   const dir=new T.Vector3();dir.setComponent(j.a.k,-j.a.normal);
+   const confirmat=j.type==='Кон';
+   if(confirmat&&!screw)screw=root.KitchenAtlasHardware.confirmat(T,root.PlazioWoodFasteners.profile);
+   const mesh=confirmat?screw:dowel;
+   mesh.position.copy(center).addScaledVector(dir,confirmat?-(j.b.p.t+2)*.001:.005);
+   mesh.quaternion.setFromUnitVectors(new T.Vector3(0,1,0),dir);marks.add(mesh);
+  }else showPoint(j.a).scale.setScalar(.6);
+  for(const seat of j.pair||[])showPoint(seat).scale.setScalar(.5);
+  frameBox(new T.Box3().setFromCenterAndSize(center,new T.Vector3(.095,.095,.095)),j.a.k===1?'joint':'iso',true);
+  requestDraw();
+ }
+ function pick(id){
+  if(mode!=='assembly')return false;
+  if(ids.has(id))jump(ids.get(id));
+  return true;
+ }
+ function init(){
+  const url=new URL(location.href),target=url.searchParams.get('view');
+  open(['parts','hardware','assembly'].includes(target)?target:'model',Number(url.searchParams.get('step'))-1);
+ }
+ return {get active(){return mode==='assembly';},get mode(){return mode;},init,pick,exit:()=>open('model'),destroy(){clear();for(const api of lifetime.reverse())api.destroy();scene.remove(marks);dotShape.dispose();dotInk.dispose();dowel.geometry.dispose();dowel.material.dispose();screw?.traverse(o=>{if(o.isMesh){o.geometry.dispose();o.material.dispose();}});}};
+}
+root.PlazioGuideUI={mount};
 })(globalThis);
 
 (async function(){
@@ -6780,10 +7275,10 @@ state.drawerOpen=state.drawerOpen&&typeof state.drawerOpen==='object'?state.draw
 state.showSupports=saved.showSupports===undefined?isDecember:!!saved.showSupports;state.basePreview=!!saved.basePreview;state.provenance=!!saved.provenance;state.mattress=saved.mattress===undefined?true:!!saved.mattress;if(isNewPDF&&params.has('mattress'))state.mattress=params.get('mattress')==='on';if(isNewPDF&&state.mattress){state.basePreview=true;state.slats=true;}
 if(isNewPDF){state.pdfSourceOnly=!hasPDFMechanism;if(!hasPDFMechanism&&saved.pdfPreviewRevision!==1&&state.pivotHeightMm===206&&state.pivotDepthMm===296){state.pivotHeightMm=235;state.pivotDepthMm=316;}state.pdfPreviewRevision=1;}
 if(isNewPDF&&!isDecember&&params.has('compare')){state.pivotHeightMm=model.pivot.heightMm;state.pivotDepthMm=model.pivot.depthMm;}
-let pdfReview=null;
+let pdfReview=null,guide=null,guideSnapshot=null,doorFrame=0,doorTarget=null;
 let topPreview='source',pdfMotionFramed=false;
 const apis=[],panelNodes=new Map(),records=new Map(model.parts.map(p=>[p.id,p])),allNodes=[],hardwareNodes=[],mechanismNodes=[],dimensionNodes=[],componentNodes=new Map(),displayApis=new Map();
-const remember=()=>{try{localStorage.setItem(storageKey,JSON.stringify(state));}catch{}};
+const remember=()=>{if(guideSnapshot)return;try{localStorage.setItem(storageKey,JSON.stringify(state));}catch{}};
 apis.push(U.PageHeader({el:$('#page-header'),title:$('#page-title'),description:$('#page-description'),eyebrow:$('#eyebrow'),compact:true}));
 apis.push(U.PreviewPanel({el:$('#scene-panel'),heading:$('#scene-heading'),title:$('#scene-title'),description:$('#scene-description'),viewports:[$('#canvas-host')],notes:[$('#scene-note')]}));
 for(const id of ['inspector','parts-panel'])apis.push(U.Panel({el:$('#'+id),variant:'surface',flow:'document'}));
@@ -7018,7 +7513,7 @@ function setSelectionAnchor(){
  navigation.setAnchor(()=>{const box=boundsFor(nodes,true);return box.isEmpty()?aim.clone():box.getCenter(new T.Vector3());},userSelected?(records.get(state.part)?.name||'выбранная деталь'):(Inspection.tours.find(t=>t.id===activeIssue?.id)?.label||'выбранный узел'));
 }
 function syncMotionRanges(){for(const id of ['bed-angle','explode']){const input=$('#'+id),width=input.clientWidth;if(!width)continue;const min=Number(input.min),max=Number(input.max),ratio=max>min?T.MathUtils.clamp((Number(input.value)-min)/(max-min),0,1):0;input.style.setProperty('--kui-range-fill',(9+Math.max(0,width-18)*ratio)+'px');}}
-function resize(){syncMotionRanges();const r=$('#bed-canvas').getBoundingClientRect();camera.aspect=r.width/r.height;camera.updateProjectionMatrix();renderer.setSize(r.width,r.height,false);requestDraw();}
+function resize(){syncMotionRanges();const r=$('#bed-canvas').getBoundingClientRect();if(!r.width||!r.height)return;camera.aspect=r.width/r.height;camera.updateProjectionMatrix();renderer.setSize(r.width,r.height,false);requestDraw();}
 const resizeObserver=new ResizeObserver(resize);resizeObserver.observe($('#canvas-host'));
 // Presentation scope: keep the existing supporting tube with a whole mechanism,
 // so its assigned bolt stack remains understandable when the bed is isolated.
@@ -7099,6 +7594,10 @@ function showShelfOverviewMaterials(){
  });
 }
 function apply(transient=false){
+ if(isDecember&&state.angle>0&&!activeIssue?.doorPreview){
+  // The moving doors must be secured before lowering. Keep the dedicated interference view.
+  for(const id of Object.keys(activeDoorProfiles))if(PDF.isMoving(records.get(id)))PDFReview.setDoorAngle(state,id,0);
+ }
  for(const [mesh,material] of shelfOverviewOriginals)mesh.material=material;
  shelfOverviewOriginals.clear();
  const doorState=activeIssue?.doorPreview?{...state,doorAngles:{...state.doorAngles,...activeIssue.doorPreview}}:state;
@@ -7446,8 +7945,8 @@ if(!isNewPDF&&cadReference?.mounting)$('#surface-result').textContent='Полк�
 for(const c of PlazioData.connections(model,Core)){const tr=document.createElement('tr');tr.dataset.reviewId=c.holeId;for(const value of [c.holeId,c.otherHoleId,c.offsetMm])tr.append(text('td',value));tr.append(reviewCell(c.status==='passed'?'Совпали центры · показать':c.status==='problem'?'Не совпали · показать':'На сверку · показать',()=>inspectConnection(c)));tr.addEventListener('click',e=>{if(!e.target.closest('button'))inspectConnection(c);});$('#connections-table tbody').append(tr);}
 action('#header-actions','Скачать сверку',()=>{if(isNewPDF){const data={...model,view:{...state},previewPivot:{heightMm:state.pivotHeightMm,depthMm:state.pivotDepthMm,status:'insufficient_data',basis:model.pivot.basis},motionAtAngle:pdfMotionCheck,stepSource:cadReference?.metadata||null,visualHardware:[...records.values()].filter(p=>!p.u),productionApproved:false},url=URL.createObjectURL(new Blob([JSON.stringify(data,null,2)],{type:'application/json'})),a=document.createElement('a');a.href=url;a.download='wardrobe-bed-'+model.revision.slice(4,12)+'-inspection.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);return;}const data={...model,checks,nominalWoodVolumes:volumeCheck,surfaceFit:surfaceCheck,frameConnections:PlazioData.frameConnections(model,Core),connections:PlazioData.connections(model,Core),visualHardware:[...records.values()].filter(p=>!p.u&&p.sourceKind!=='step'),sourceCAD:cadReference?.metadata||null,designAlternative:state.group==='corrected'?{...correctedModel,connections:PlazioData.connections(correctedModel,Core),frameConnections:PlazioData.frameConnections(correctedModel,Core),scope:'Проектные изменения для сравнения, не заводская спецификация и не CNC'}:null,woodFasteners:{...woodFasteners.profile,counts:woodFasteners.counts},pivots:pivots.profile,photoHardware:{...photoHardware.profile,scope:'Visual reconstruction from private user photos; not measured, not a purchase BOM'},mountedCAD:cadReference?.mounting?{profile:cadReference.mounting,gasPose:cadReference.pose?.gasPose||null,status:cadReference.mounting.status,motionStatus:'insufficient_data'}:null,visualAssembly:{...assembly.profile,fastenerSeating:{status:'insufficient_data',screwHeadProtrusionMm:records.get('M-L-screw-1').seatingOffsetMm,note:'Library cone rests on nominal Ø5 rim; factory screw and countersink unknown'},gasPose:assembly.gases.map(g=>({id:g.id,lengthMm:g.currentLengthMm}))},view:{...state},createdAt:new Date().toISOString(),scope:'inspection only; fastener samples are not a purchase BOM; not CNC or production approval'},url=URL.createObjectURL(new Blob([JSON.stringify(data,null,2)],{type:'application/json'})),a=document.createElement('a');a.href=url;a.download='plazio-inspection-r'+model.revision+'.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);});
 const raycaster=new T.Raycaster();function hit(e){const r=renderer.domElement.getBoundingClientRect();raycaster.setFromCamera(new T.Vector2((e.clientX-r.left)/r.width*2-1,-(e.clientY-r.top)/r.height*2+1),camera);for(const h of raycaster.intersectObjects(modelRoot.children,true)){if(!h.object.isMesh)continue;let shown=true;for(let p=h.object;p;p=p.parent)if(!p.visible)shown=false;if(shown&&h.object.userData.recordId)return {id:h.object.userData.recordId,mesh:h.object,point:h.point};}return null;}
-const gestures=bindInspectionGestures(renderer.domElement,{mode:()=> 'rotate',interact:()=>{navigation.cancel();cancelExplosion();},rotate:(dx,dy)=>{const r=renderer.domElement.getBoundingClientRect();navigation.rotate(dx,dy,r.width,r.height,state.freeRotation);requestDraw();},pan:(dx,dy)=>{panInspectionCamera(camera,aim,dx,dy,renderer.domElement.clientHeight);requestDraw();},zoom,resolveClick:hit,select:(_e,h)=>{if(measurementMode){if(!h)return;if(measurementPoints.length===2)measurementPoints=[];measurementPoints.push({mesh:h.mesh,local:h.mesh.worldToLocal(h.point.clone())});$('#scene-note').textContent=measurementPoints.length===1?'Первая точка отмечена. Нажмите вторую точку на поверхности детали.':'Расстояние: '+(measurementPoints[0].mesh.localToWorld(measurementPoints[0].local.clone()).distanceTo(measurementPoints[1].mesh.localToWorld(measurementPoints[1].local.clone()))*1000).toFixed(1)+' мм. Нажмите ещё раз для нового измерения.';updateDimensions();requestDraw();}else if(h){if(isNewPDF&&activeDoorProfiles[h.id]&&!state.explode){toggleDoor(h.id);return;}userSelected=true;select(h.id,!!activeIssue);setSurfaceAnchor(h);syncPresentation();}},focus:e=>{userSelected=true;const h=hit(e);if(h)select(h.id,!!activeIssue);if(selectedNodes.length)frameBox(boundsFor(selectedNodes),null);else fit();}});
-addEventListener('keydown',e=>{if(e.key==='Escape'&&!['INPUT','SELECT','TEXTAREA'].includes(document.activeElement?.tagName)){showOverview();}});
+const gestures=bindInspectionGestures(renderer.domElement,{mode:()=> 'rotate',interact:()=>{navigation.cancel();cancelExplosion();},rotate:(dx,dy)=>{const r=renderer.domElement.getBoundingClientRect();navigation.rotate(dx,dy,r.width,r.height,state.freeRotation);requestDraw();},pan:(dx,dy)=>{panInspectionCamera(camera,aim,dx,dy,renderer.domElement.clientHeight);requestDraw();},zoom,resolveClick:hit,select:(_e,h)=>{if(guide?.active){if(h)guide.pick(h.id);return;}if(measurementMode){if(!h)return;if(measurementPoints.length===2)measurementPoints=[];measurementPoints.push({mesh:h.mesh,local:h.mesh.worldToLocal(h.point.clone())});$('#scene-note').textContent=measurementPoints.length===1?'Первая точка отмечена. Нажмите вторую точку на поверхности детали.':'Расстояние: '+(measurementPoints[0].mesh.localToWorld(measurementPoints[0].local.clone()).distanceTo(measurementPoints[1].mesh.localToWorld(measurementPoints[1].local.clone()))*1000).toFixed(1)+' мм. Нажмите ещё раз для нового измерения.';updateDimensions();requestDraw();}else if(h){if(isNewPDF&&activeDoorProfiles[h.id]&&!state.explode){toggleDoor(h.id);return;}userSelected=true;select(h.id,!!activeIssue);setSurfaceAnchor(h);syncPresentation();}},focus:e=>{if(guide?.active)return;userSelected=true;const h=hit(e);if(h)select(h.id,!!activeIssue);if(selectedNodes.length)frameBox(boundsFor(selectedNodes),null);else fit();}});
+addEventListener('keydown',e=>{if(e.key==='Escape'&&!['INPUT','SELECT','TEXTAREA'].includes(document.activeElement?.tagName)){if(guide&&guide.mode!=='model')guide.exit();else showOverview();}});
 addEventListener('pagehide',()=>{stopMotion();navigation.dispose();cancelExplosion();for(const api of partRowApis)api.destroy();for(const child of explosionTrails.children)child.geometry.dispose();trailMaterial.dispose();gestures.dispose();resizeObserver.disconnect();library.dispose();for(const api of apis.reverse())api.destroy();renderer.dispose();},{once:true});
 // One navigation surface over the existing scene and issue views.
 const tourViews=isDecember?Inspection.tours:isNewPDF?PDF.tourViews(model):[
@@ -7461,7 +7960,7 @@ const tourViews=isDecember?Inspection.tours:isNewPDF?PDF.tourViews(model):[
 ];
 let presentationReady=false,currentTour='overview',userSelected=false,railMode='nodes',motionFrame=0,motionLast=0,motionDirection=1,motionHold=0,playButton=null,playWasActive=null,motionTarget=null,endpointButtons=[];
 const findingButtons=new Map();
-function stopMotion(){if(motionFrame){cancelAnimationFrame(motionFrame);motionFrame=0;remember();}if(presentationReady)syncPresentation();}
+function stopMotion(){if(typeof doorFrame!=='undefined'&&doorFrame){cancelAnimationFrame(doorFrame);doorFrame=0;doorTarget=null;}if(motionFrame){cancelAnimationFrame(motionFrame);motionFrame=0;remember();}if(presentationReady)syncPresentation();}
 function preparePDFMotion(){
  if(activeIssue?.decemberVisual==='seat-motion')return;
  const cutaway=activeIssue?.shelfOverview==='bed'||activeIssue?.decemberVisual==='split';
@@ -7473,6 +7972,10 @@ function preparePDFMotion(){
  frameBox(box,inspectionCameraView(state.view),cutaway);
 }
 function startMotion(target=null){
+ if(typeof isDecember!=='undefined'&&isDecember&&!activeIssue?.doorPreview&&target!==0){
+  const open=Object.keys(activeDoorProfiles).filter(id=>PDF.isMoving(records.get(id))&&PDFReview.readDoorAngle(state,id)>0);
+  if(open.length){stopMotion();animateDoors(open,0,()=>startMotion(target));return;}
+ }
  const endpoint=Number.isFinite(target)?T.MathUtils.clamp(target,0,90):null;if(endpoint!==null){stopMotion();motionTarget=endpoint;}else{if(motionFrame){stopMotion();return;}motionTarget=null;}if(state.explode>0||(explosionTarget??0)>0||state.group==='cad')return;if(motionTarget!==null&&Math.abs(state.angle-motionTarget)<.001)return;navigation.cancel();preparePDFMotion();motionLast=performance.now();motionHold=0;motionDirection=motionTarget!==null?(motionTarget>state.angle?1:-1):(state.angle>=89?-1:1);
  function tick(now){const dt=Math.min(.05,(now-motionLast)/1000);motionLast=now;if(now>=motionHold){state.angle=T.MathUtils.clamp(state.angle+dt*18*motionDirection,0,90);if(motionTarget!==null&&((motionDirection>0&&state.angle>=motionTarget)||(motionDirection<0&&state.angle<=motionTarget))){state.angle=motionTarget;motionFrame=0;motionTarget=null;apply();syncPresentation();return;}if(state.angle===0||state.angle===90){motionDirection*=-1;motionHold=now+550;}apply(true);}motionFrame=requestAnimationFrame(tick);}
  motionFrame=requestAnimationFrame(tick);syncPresentation();
@@ -7504,14 +8007,35 @@ function toggleMechanism(){
  stopMotion();navigation.cancel();if(state.explodeScope==='mechanism'&&(explosionTarget??state.explode)>0){if(isNewPDF)setAssembly(false);else animateExplosion(0);return;}
  const variant=selectedVariant();openTour('tour-mechanism');state.group=variant;state.explodeScope='mechanism';apply();animateExplosion(100);
 }
+function animateDoors(ids,target,after){
+ const start=performance.now(),from=ids.map(id=>PDFReview.readDoorAngle(state,id));
+ const duration=matchMedia('(prefers-reduced-motion: reduce)').matches?0:440;
+ doorTarget={ids,target};
+ function tick(now){
+  const t=duration?Math.min(1,Math.max(0,(now-start)/duration)):1,k=t*t*(3-2*t);
+  ids.forEach((id,i)=>PDFReview.setDoorAngle(state,id,t===1?target:from[i]+(target-from[i])*k));
+  if(t===1){doorFrame=0;doorTarget=null;apply();after?.();}
+  else{apply(true);doorFrame=requestAnimationFrame(tick);}
+ }
+ doorFrame=requestAnimationFrame(tick);
+}
 function toggleDoor(id,reveal=false){
  if(!activeDoorProfiles[id])return;
- if(reveal&&(state.isolate||state.explode))showOverview();
+ if(doorTarget&&!doorTarget.ids.includes(id)){
+  for(const previous of doorTarget.ids)PDFReview.setDoorAngle(state,previous,doorTarget.target);
+ }
+ const opened=doorTarget?.ids.includes(id)?doorTarget.target>0:PDFReview.readDoorAngle(state,id)>0;
+ if(reveal&&(state.isolate||state.explode||state.group!=='pdf'||activeIssue))showOverview();
  if(state.explode)return;
  stopMotion();
- const opened=PDFReview.readDoorAngle(state,id)>0;
- PDFReview.setDoorAngle(state,id,opened?0:90);
- apply();
+ if(isDecember&&activeIssue?.doorPreview){showOverview();return;}
+ if(isDecember&&state.angle>0&&PDF.isMoving(records.get(id))){
+  $('#motion-hint').textContent='Сначала поднимите кровать. Открытые дверцы №16 и №17 при опускании задевают пол.';
+  $('#pdf-door-note').textContent=$('#motion-hint').textContent;
+  return;
+ }
+ if(isDecember)animateDoors([id],opened?0:90);
+ else{PDFReview.setDoorAngle(state,id,opened?0:90);apply();}
 }
 function setRail(mode){railMode=mode;const open=mode==='findings';if(open)$('#side-info').open=true;$('#findings-panel').hidden=!open;findingsButton.update({pressed:open});}
 const findingsButton=action('#compact-actions','Неточности · '+Inspection.findings.length,()=>setRail(railMode==='findings'?'nodes':'findings'),{name:'Неточности',pressed:false});
@@ -7665,6 +8189,27 @@ if(isNewPDF){
  else if(measure)pdfReview.openMeasurements(measure);
  else if(drawers==='open'||drawers==='closed')pdfReview.openDrawers(drawers==='open');
  else if(params.get('mattress')==='on')openTour('tour-mattress');
+}
+if(isDecember&&!model.shelfLayout){
+ guide=PlazioGuideUI.mount({U,T,Core,model,panelNodes,records,scene,modelRoot,frameBox,boundsFor,requestDraw,navigation,resize,
+  seats:id=>PlazioPDFMechanisms.hingeSeats(model,Core,id),
+  alignHinges:()=>doorHinges.update(state),
+  begin(){
+   stopMotion();cancelExplosion();navigation.cancel();
+   guideSnapshot={...state,doorAngles:{...state.doorAngles},drawerOpen:{...state.drawerOpen}};
+   showOverview();
+   Object.assign(state,{angle:0,doorAngles:{},doorAngle:0,drawerOpen:{},showSupports:true,hardware:true,basePreview:true,transparent:false});
+   resize();apply(true);
+  },
+  end(){
+   const snapshot=guideSnapshot;guideSnapshot=null;
+   Object.assign(state,snapshot,{part:'',group:'pdf',isolate:false,explode:0,dimensions:false});
+   resize();select('');fit('iso');
+  },
+  inspect(p){showOverview();resize();state.angle=0;state.drawerOpen={};state.doorAngle=0;state.doorAngles={};state.isolate=true;inspectPart(p);$('#selected-part-details').scrollIntoView({block:'nearest'});},
+  showTour(id){resize();openTour(id);}
+ });
+ apis.push(guide);guide.init();
 }
 // Read-only QA exposure is confined to explicit QA URLs; no user project API.
 if(params.has('qa'))window.PlazioInspectionQA={isNewPDF,isFittedPDF,mattressPreview,cadReference,pivots,pdfRuntime,get pdfMotionCheck(){return pdfMotionCheck;},moving,fixed,modelRoot,updateDimensions,dimensionNodes,measurementButton,woodFasteners,inspectPart,inspectHole,inspectConnection,posePanel,toggleMechanism,switchVariant,state,model,correctedModel,photoHardware,checks,surfaceCheck,renderer,camera,scene,Core,panelNodes,records,apply,select,fit,outlinedGeometry,makeOutline,library,assembly,objectsFor,boundsFor,measurementPoints,focusIssue,navigation,showOverview,openTour,setAssembly,stopMotion};
